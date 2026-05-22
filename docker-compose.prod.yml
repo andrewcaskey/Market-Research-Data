@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-market_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-market_intelligence}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-market_user} -d ${POSTGRES_DB:-market_intelligence}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-market_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-market_intelligence}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      FRED_API_KEY: ${FRED_API_KEY}
+      NEWSAPI_KEY: ${NEWSAPI_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+
+  scheduler:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-market_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-market_intelligence}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      FRED_API_KEY: ${FRED_API_KEY}
+      NEWSAPI_KEY: ${NEWSAPI_KEY:-}
+      TZ: America/Denver
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: python scheduler/scheduler.py
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    depends_on:
+      - api
+
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/intel.example.com.conf:/etc/nginx/conf.d/intel.example.com.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - api
+      - frontend
+
+volumes:
+  postgres_data:
